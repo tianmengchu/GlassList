@@ -12,11 +12,12 @@ struct TaskEditor: View {
     @FocusState private var noteFocused: Bool
 
     let task: Todo?
-    let save: (String, Date?, Date?, String) -> Bool
+    let save: (String, Date?, Date?, String, TaskPriority?) -> Bool
     private let closeDockEditor: (() -> Void)?
 
     @State private var title: String
     @State private var note: String
+    @State private var priority: TaskPriority?
     @State private var setsDate: Bool
     @State private var setsTime: Bool
     @State private var date: Date
@@ -26,12 +27,13 @@ struct TaskEditor: View {
     @State private var dockPicker: DockPicker?
 
     init(task: Todo? = nil, draft: String = "", closeDockEditor: (() -> Void)? = nil,
-         save: @escaping (String, Date?, Date?, String) -> Bool) {
+         save: @escaping (String, Date?, Date?, String, TaskPriority?) -> Bool) {
         self.task = task
         self.save = save
         self.closeDockEditor = closeDockEditor
         _title = State(initialValue: task?.title ?? draft)
         _note = State(initialValue: task?.note ?? "")
+        _priority = State(initialValue: task?.priority)
         _setsDate = State(initialValue: task == nil || task?.scheduledDate != nil)
         _setsTime = State(initialValue: task?.reminderAt != nil || (task == nil && closeDockEditor == nil))
         let now = Date.now
@@ -72,6 +74,7 @@ struct TaskEditor: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
                             titleField
+                            priorityPicker
                             dockDatePanel
                             noteField
                         }
@@ -86,6 +89,7 @@ struct TaskEditor: View {
                 VStack(alignment: .leading, spacing: 16) {
                     heading
                     titleField
+                    priorityPicker
                     datePanel
                     noteField
                     actionBar
@@ -122,6 +126,57 @@ struct TaskEditor: View {
         Text(title)
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(palette.secondaryText)
+    }
+
+    private var priorityPicker: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if isDockEditor {
+                dockFieldLabel("优先级")
+            } else {
+                Text("优先级")
+                    .font(.system(size: 13, weight: .semibold))
+            }
+            HStack(spacing: isDockEditor ? 6 : 8) {
+                priorityOption(nil, label: "无", tint: palette.secondaryText)
+                ForEach(TaskPriority.allCases) { level in
+                    priorityOption(level, label: isDockEditor ? level.label : level.title, tint: level.tint)
+                }
+            }
+        }
+    }
+
+    private func priorityOption(_ level: TaskPriority?, label: String, tint: Color) -> some View {
+        let selected = priority == level
+        let fill: Color = if selected {
+            level == nil ? accent.opacity(0.14) : tint.opacity(0.18)
+        } else {
+            isDockEditor ? dockSurface : surface
+        }
+        let border: Color = if selected {
+            level == nil ? accent.opacity(0.65) : tint.opacity(0.75)
+        } else {
+            palette.text.swatch.opacity(0.11)
+        }
+        let ink: Color = if selected {
+            level == nil ? accent : tint
+        } else {
+            palette.secondaryText
+        }
+        let shape = RoundedRectangle(cornerRadius: isDockEditor ? 8 : 9)
+        return Button {
+            priority = level
+        } label: {
+            Text(label)
+                .font(.system(size: isDockEditor ? 11.5 : 12.5, weight: selected ? .semibold : .medium))
+                .foregroundStyle(ink)
+                .frame(maxWidth: .infinity)
+                .frame(height: isDockEditor ? 28 : 32)
+                .background(fill, in: shape)
+                .overlay { shape.strokeBorder(border, lineWidth: selected ? 1.2 : 0.8).allowsHitTesting(false) }
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var noteField: some View {
@@ -493,7 +548,7 @@ struct TaskEditor: View {
         }
 
         let day = setsDate && reminder == nil ? calendar.startOfDay(for: date) : nil
-        if save(title, reminder, day, note) {
+        if save(title, reminder, day, note, priority) {
             close()
         } else {
             error = "暂时无法保存待办，请重试。"

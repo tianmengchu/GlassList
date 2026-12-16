@@ -34,8 +34,20 @@ struct TaskDateGroup: Identifiable {
             days.formUnion([today, tomorrow, additionalDay].compactMap { $0 })
             orderedDays = days.sorted()
         }
-        return orderedDays.map { Self(id: .day($0), tasks: byDay[$0] ?? []) }
-            + [Self(id: .unscheduled, tasks: byDay[nil] ?? [])]
+        return orderedDays.map { Self(id: .day($0), tasks: sortedTasks(byDay[$0] ?? [])) }
+            + [Self(id: .unscheduled, tasks: sortedTasks(byDay[nil] ?? []))]
+    }
+
+    private static func sortedTasks(_ items: [Todo]) -> [Todo] {
+        items.enumerated().sorted { lhs, rhs in
+            if lhs.element.isDone != rhs.element.isDone { return !lhs.element.isDone }
+            if !lhs.element.isDone {
+                let leftRank = lhs.element.priority?.rawValue ?? Int.max
+                let rightRank = rhs.element.priority?.rawValue ?? Int.max
+                if leftRank != rightRank { return leftRank < rightRank }
+            }
+            return lhs.offset < rhs.offset
+        }.map(\.element)
     }
 
     func title(at now: Date, calendar: Calendar, abbreviated: Bool) -> String {

@@ -44,8 +44,8 @@ struct DockTaskList: View {
         let shape = RoundedRectangle(cornerRadius: radius)
         Group {
             if let editor {
-                TaskEditor(task: editor.task, draft: draft, closeDockEditor: { self.editor = nil }) { title, reminder, day, note in
-                    saveTask(id: editor.task?.id, title: title, reminder: reminder, day: day, note: note)
+                TaskEditor(task: editor.task, draft: draft, closeDockEditor: { self.editor = nil }) { title, reminder, day, note, priority in
+                    saveTask(id: editor.task?.id, title: title, reminder: reminder, day: day, note: note, priority: priority)
                 }
                 .environment(settings)
             } else {
@@ -227,8 +227,10 @@ struct DockTaskList: View {
         editor = destination
     }
 
-    private func saveTask(id: UUID?, title: String, reminder: Date?, day: Date?, note: String) -> Bool {
-        guard model.saveTask(id: id, title: title, reminder: reminder, day: day, note: note) else { return false }
+    private func saveTask(
+        id: UUID?, title: String, reminder: Date?, day: Date?, note: String, priority: TaskPriority? = nil
+    ) -> Bool {
+        guard model.saveTask(id: id, title: title, reminder: reminder, day: day, note: note, priority: priority) else { return false }
         if id == nil { draft = "" }
         errorMessage = nil
         if let day = (reminder ?? day).map({ calendar.startOfDay(for: $0) }) {
@@ -245,77 +247,136 @@ struct DockTaskList: View {
     }
 
     private func row(_ task: Todo) -> some View {
-        HStack(spacing: 8) {
-            HStack(alignment: .top, spacing: 8) {
-                Button {
-                    let saved = model.setDone(task, to: !task.isDone, reportError: false)
-                    saveMessage = nil
-                    errorMessage = saved ? nil : "无法保存待办，请重试。"
-                } label: {
-                    Image(systemName: task.isDone ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 15))
-                        .foregroundStyle(task.isDone ? accent : palette.secondaryText)
-                        .frame(width: 24, height: 25)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(task.isDone ? "恢复待办：\(task.title)" : "完成待办：\(task.title)")
+        let priorityStyle = settings.display.priorityStyle
+        return HStack(spacing: 0) {
+            HStack(spacing: 8) {
+                HStack(alignment: .top, spacing: 8) {
+                    Button {
+                        let saved = model.setDone(task, to: !task.isDone, reportError: false)
+                        saveMessage = nil
+                        errorMessage = saved ? nil : "无法保存待办，请重试。"
+                    } label: {
+                        Image(systemName: task.isDone ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 15))
+                            .foregroundStyle(task.isDone ? accent : palette.secondaryText)
+                            .frame(width: 24, height: 25)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(task.isDone ? "恢复待办：\(task.title)" : "完成待办：\(task.title)")
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(task.title)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(task.isDone ? .secondary : .primary)
-                        .strikethrough(task.isDone)
-                        .lineLimit(2)
-                        .help(task.title)
-                    if task.reminderAt != nil || task.note != nil {
-                        DockDetailTags {
-                            if let date = task.reminderAt {
-                                DetailTag(symbol: "clock", tint: settings.colors.time.swatch, compact: true,
-                                          stretchesVertically: true) {
-                                    Text(date, format: .dateTime.month(.defaultDigits).day().hour().minute())
-                                }
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .firstTextBaseline, spacing: 5) {
+                            if priorityStyle == .inline, let priority = task.priority {
+                                PriorityInlineBadge(priority: priority, isDone: task.isDone, compact: true)
                             }
-                            if let note = task.note {
-                                DetailTag(symbol: "note.text", tint: settings.colors.note.swatch, compact: true,
-                                          lineLimit: 2, stretchesVertically: true) {
-                                    Text(note)
+                            Text(task.title)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(task.isDone ? .secondary : .primary)
+                                .strikethrough(task.isDone)
+                                .lineLimit(2)
+                                .help(task.title)
+                        }
+                        if task.reminderAt != nil || task.note != nil {
+                            DockDetailTags {
+                                if let date = task.reminderAt {
+                                    DetailTag(symbol: "clock", tint: settings.colors.time.swatch, compact: true,
+                                              stretchesVertically: true) {
+                                        Text(date, format: .dateTime.month(.defaultDigits).day().hour().minute())
+                                    }
                                 }
-                                .help(note)
+                                if let note = task.note {
+                                    DetailTag(symbol: "note.text", tint: settings.colors.note.swatch, compact: true,
+                                              lineLimit: 2, stretchesVertically: true) {
+                                        Text(note)
+                                    }
+                                    .help(note)
+                                }
                             }
                         }
                     }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 4)
 
-                if settings.display.showsCountdown, let date = task.reminderAt, !task.isDone {
-                    TaskDueCountdown(date: date)
-                        .frame(width: 79, alignment: .trailing)
-                        .padding(.vertical, 3)
+                    if settings.display.showsCountdown, let date = task.reminderAt, !task.isDone {
+                        TaskDueCountdown(date: date)
+                            .frame(width: 79, alignment: .trailing)
+                            .padding(.vertical, 3)
+                    }
+                }
+
+                Button {
+                    openEditor(.edit(task))
+                } label: {
+                    let shape = RoundedRectangle(cornerRadius: 6)
+                    Image(systemName: "pencil")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(accent)
+                        .frame(width: 27, height: 25)
+                        .background(accent.opacity(0.11), in: shape)
+                        .contentShape(shape)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("编辑待办：\(task.title)")
+                .help("编辑待办")
+            }
+            .padding(6)
+            .background {
+                let shape = RoundedRectangle(cornerRadius: 10)
+                shape.fill(surface)
+                if priorityStyle == .cardTint, let priority = task.priority {
+                    shape.fill(priority.tint.opacity(task.isDone ? 0.08 : 0.22))
                 }
             }
-
-            Button {
-                openEditor(.edit(task))
-            } label: {
-                let shape = RoundedRectangle(cornerRadius: 6)
-                Image(systemName: "pencil")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(accent)
-                    .frame(width: 27, height: 25)
-                    .background(accent.opacity(0.11), in: shape)
-                    .contentShape(shape)
+            .overlay {
+                if priorityStyle == .cardTint, let priority = task.priority {
+                    RoundedRectangle(cornerRadius: 10)
+                        .strokeBorder(priority.tint.opacity(task.isDone ? 0.22 : 0.58), lineWidth: 1.1)
+                        .allowsHitTesting(false)
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("编辑待办：\(task.title)")
-            .help("编辑待办")
+            .contentShape(.rect(cornerRadius: 10))
+
+            if priorityStyle == .edgeTag {
+                if let priority = task.priority {
+                    PriorityEdgeTab(priority: priority, isDone: task.isDone, compact: true)
+                } else {
+                    Color.clear
+                        .frame(width: PriorityEdgeTab.width(compact: true), height: 1)
+                        .accessibilityHidden(true)
+                }
+            }
         }
-        .padding(6)
-        .background(surface, in: .rect(cornerRadius: 10))
-        .contentShape(.rect(cornerRadius: 10))
         .contextMenu {
             Button("编辑待办…", systemImage: "pencil") { openEditor(.edit(task)) }
+            Menu("优先级", systemImage: "flag") {
+                ForEach(TaskPriority.allCases) { level in
+                    Button {
+                        let saved = model.setPriority(task.id, to: level, reportError: false)
+                        saveMessage = nil
+                        errorMessage = saved ? nil : "无法保存优先级，请重试。"
+                    } label: {
+                        if task.priority == level {
+                            Label(level.title, systemImage: "checkmark")
+                        } else {
+                            Text(level.title)
+                        }
+                    }
+                }
+                Divider()
+                Button {
+                    let saved = model.setPriority(task.id, to: nil, reportError: false)
+                    saveMessage = nil
+                    errorMessage = saved ? nil : "无法保存优先级，请重试。"
+                } label: {
+                    if task.priority == nil {
+                        Label("无优先级", systemImage: "checkmark")
+                    } else {
+                        Text("无优先级")
+                    }
+                }
+            }
+            Divider()
             Button("删除", systemImage: "trash", role: .destructive) {
                 if let deleted = model.deleteReturning(task.id, reportError: false) {
                     saveMessage = nil

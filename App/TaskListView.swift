@@ -146,13 +146,13 @@ struct TaskListView: View {
             if url.host == GlassList.newTaskURL.host { showNewTask = true }
         }
         .sheet(item: $editTask) { task in
-            TaskEditor(task: task) { title, reminder, day, note in
-                model.saveTask(id: task.id, title: title, reminder: reminder, day: day, note: note)
+            TaskEditor(task: task) { title, reminder, day, note, priority in
+                model.saveTask(id: task.id, title: title, reminder: reminder, day: day, note: note, priority: priority)
             }
         }
         .sheet(isPresented: $showNewTask) {
-            TaskEditor(draft: draft) { title, reminder, day, note in
-                guard model.saveTask(id: nil, title: title, reminder: reminder, day: day, note: note) else { return false }
+            TaskEditor(draft: draft) { title, reminder, day, note, priority in
+                guard model.saveTask(id: nil, title: title, reminder: reminder, day: day, note: note, priority: priority) else { return false }
                 draft = ""
                 if filter == .completed { filter = .pending }
                 return true
@@ -721,8 +721,10 @@ struct TaskListView: View {
             palette: palette,
             detailColors: detailSettings.colors,
             showsCountdown: detailSettings.display.showsCountdown,
+            priorityStyle: detailSettings.display.priorityStyle,
             toggleDone: { model.setDone(task, to: !task.isDone) },
             edit: { editTask = task },
+            setPriority: { model.setPriority(task.id, to: $0) },
             delete: { deleteTask(task) }
         )
     }
@@ -787,8 +789,10 @@ private struct TaskRowCard: View {
     let palette: AppPalette
     let detailColors: DetailColors
     let showsCountdown: Bool
+    let priorityStyle: PriorityDisplayStyle
     let toggleDone: () -> Void
     let edit: () -> Void
+    let setPriority: (TaskPriority?) -> Void
     let delete: () -> Void
 
     @State private var isHovered = false
@@ -797,6 +801,23 @@ private struct TaskRowCard: View {
     private var hasDetails: Bool { task.scheduledDate != nil || task.note != nil }
 
     var body: some View {
+        HStack(spacing: 0) {
+            cardBody
+            if priorityStyle == .edgeTag {
+                if let priority = task.priority {
+                    PriorityEdgeTab(priority: priority, isDone: task.isDone)
+                } else {
+                    Color.clear
+                        .frame(width: PriorityEdgeTab.width(compact: false), height: 1)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+        .onHover { isHovered = $0 }
+        .contextMenu { actions }
+    }
+
+    private var cardBody: some View {
         HStack(alignment: .top, spacing: 9) {
             Button(action: toggleDone) {
                 Image(systemName: task.isDone ? "checkmark.circle.fill" : "circle")
@@ -809,13 +830,18 @@ private struct TaskRowCard: View {
             .accessibilityLabel(task.isDone ? "恢复待办：\(task.title)" : "完成待办：\(task.title)")
 
             VStack(alignment: .leading, spacing: 5) {
-                Text(task.title)
-                    .font(.system(size: 15, weight: .semibold))
-                    .strikethrough(task.isDone)
-                    .foregroundStyle(task.isDone ? .secondary : .primary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, hasDetails ? 2 : 6)
-                    .onTapGesture(count: 2, perform: edit)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if priorityStyle == .inline, let priority = task.priority {
+                        PriorityInlineBadge(priority: priority, isDone: task.isDone)
+                    }
+                    Text(task.title)
+                        .font(.system(size: 15, weight: .semibold))
+                        .strikethrough(task.isDone)
+                        .foregroundStyle(task.isDone ? .secondary : .primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.top, hasDetails ? 2 : 6)
+                .onTapGesture(count: 2, perform: edit)
                 if hasDetails {
                     HStack(alignment: .top, spacing: 7) {
                         if let time = task.reminderAt {
@@ -875,19 +901,55 @@ private struct TaskRowCard: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 10)
-        .background(palette.surface.swatch, in: .rect(cornerRadius: 13))
-        .overlay {
-            RoundedRectangle(cornerRadius: 13)
-                .strokeBorder(isHovered ? accent.opacity(0.32) : palette.text.swatch.opacity(0.05))
-                .allowsHitTesting(false)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 13)
+            shape.fill(palette.surface.swatch)
+            if priorityStyle == .cardTint, let priority = task.priority {
+                shape.fill(priority.tint.opacity(task.isDone ? 0.05 : (isHovered ? 0.19 : 0.13)))
+            }
         }
-        .onHover { isHovered = $0 }
-        .contextMenu { actions }
+        .overlay {
+            let shape = RoundedRectangle(cornerRadius: 13)
+            if priorityStyle == .cardTint, let priority = task.priority {
+                shape.strokeBorder(
+                    priority.tint.opacity(task.isDone ? 0.22 : (isHovered ? 0.78 : 0.55)),
+                    lineWidth: task.isDone ? 1 : 1.35
+                )
+                .allowsHitTesting(false)
+            } else {
+                shape.strokeBorder(isHovered ? accent.opacity(0.32) : palette.text.swatch.opacity(0.05))
+                    .allowsHitTesting(false)
+            }
+        }
     }
 
     @ViewBuilder
     private var actions: some View {
         Button("编辑待办…", systemImage: "pencil", action: edit)
+        Menu("优先级", systemImage: "flag") {
+            ForEach(TaskPriority.allCases) { level in
+                Button {
+                    setPriority(level)
+                } label: {
+                    if task.priority == level {
+                        Label(level.title, systemImage: "checkmark")
+                    } else {
+                        Text(level.title)
+                    }
+                }
+            }
+            Divider()
+            Button {
+                setPriority(nil)
+            } label: {
+                if task.priority == nil {
+                    Label("无优先级", systemImage: "checkmark")
+                } else {
+                    Text("无优先级")
+                }
+            }
+        }
+        Divider()
         Button("删除", systemImage: "trash", role: .destructive, action: delete)
     }
 }

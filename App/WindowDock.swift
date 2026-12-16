@@ -12,12 +12,39 @@ enum DockEdge: String, CaseIterable, Identifiable {
     var arrow: String { self == .left ? "chevron.right" : "chevron.left" }
 }
 
+enum DockListWidth: String, CaseIterable, Identifiable {
+    case standard
+    case wide
+    case extraWide
+    case ultraWide
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .standard: "标准"
+        case .wide: "较宽"
+        case .extraWide: "宽屏"
+        case .ultraWide: "超宽"
+        }
+    }
+
+    var points: CGFloat {
+        switch self {
+        case .standard: 350
+        case .wide: 440
+        case .extraWide: 540
+        case .ultraWide: 640
+        }
+    }
+}
+
 @Observable
 @MainActor
 final class WindowDock: NSObject {
     static let autoDockAtLaunchKey = "autoDockAtLaunch"
     private static let lastDockEdgeKey = "lastDockEdge"
-    private static let listSize = NSSize(width: 350, height: 600)
+    private static let listHeight: CGFloat = 600
 
     private(set) var edge: DockEdge?
     @ObservationIgnored private weak var window: NSWindow?
@@ -25,6 +52,7 @@ final class WindowDock: NSObject {
     @ObservationIgnored private var startupDockPending = UserDefaults.standard.bool(forKey: WindowDock.autoDockAtLaunchKey)
     @ObservationIgnored private weak var model: TaskListModel?
     @ObservationIgnored private weak var settings: ReminderShortcutSettings?
+    @ObservationIgnored private var observingWidth = false
     @ObservationIgnored private var tab: NSPanel?
     @ObservationIgnored private var list: DockListPanel?
     @ObservationIgnored private var pointerTimer: Timer?
@@ -55,7 +83,12 @@ final class WindowDock: NSObject {
 
     func attach(to window: NSWindow, model: TaskListModel, settings: ReminderShortcutSettings) {
         self.model = model
+        let settingsChanged = self.settings !== settings
         self.settings = settings
+        if settingsChanged || !observingWidth {
+            observingWidth = true
+            observeDockWidth()
+        }
         guard self.window !== window else { return }
         let center = NotificationCenter.default
         if let previous = self.window {
@@ -224,9 +257,25 @@ final class WindowDock: NSObject {
         return panel
     }
 
+    private func observeDockWidth() {
+        guard let settings else {
+            observingWidth = false
+            return
+        }
+        _ = withObservationTracking {
+            settings.dockListWidth
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.reposition()
+                self?.observeDockWidth()
+            }
+        }
+    }
+
     private func makeList(model: TaskListModel, settings: ReminderShortcutSettings) -> DockListPanel {
+        let initialSize = NSSize(width: settings.dockListWidth.points, height: Self.listHeight)
         let panel = DockListPanel(
-            contentRect: NSRect(origin: .zero, size: Self.listSize),
+            contentRect: NSRect(origin: .zero, size: initialSize),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -265,8 +314,9 @@ final class WindowDock: NSObject {
         tab.setFrameOrigin(NSPoint(x: tabX, y: centerY - tabSize.height / 2))
 
         let gap: CGFloat = 5
-        let width = min(Self.listSize.width, area.width - tabSize.width - gap)
-        let height = min(Self.listSize.height, area.height)
+        let preferredWidth = settings?.dockListWidth.points ?? DockListWidth.standard.points
+        let width = min(preferredWidth, area.width - tabSize.width - gap)
+        let height = min(Self.listHeight, area.height)
         let x = edge == .left ? tab.frame.maxX + gap : tab.frame.minX - width - gap
         let y = min(area.maxY - height, max(area.minY, centerY - height / 2))
         expandedFrame = NSRect(x: x, y: y, width: width, height: height)

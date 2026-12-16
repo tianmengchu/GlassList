@@ -56,7 +56,10 @@ final class TaskListModel {
         }
     }
 
-    func saveTask(id: UUID?, title input: String, reminder: Date?, day: Date?, note inputNote: String) -> Bool {
+    func saveTask(
+        id: UUID?, title input: String, reminder: Date?, day: Date?, note inputNote: String,
+        priority: TaskPriority? = nil
+    ) -> Bool {
         let title = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return false }
         let note = inputNote.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -74,9 +77,19 @@ final class TaskListModel {
             tasks[index].reminderAt = reminder
             tasks[index].scheduledDay = reminder == nil ? day : nil
             tasks[index].note = note.isEmpty ? nil : note
+            tasks[index].priority = priority
             found = true
         }
         return saved && found
+    }
+
+    @discardableResult
+    func setPriority(_ id: UUID, to priority: TaskPriority?, reportError: Bool = true) -> Bool {
+        change(reportError: reportError) { tasks in
+            if let index = tasks.firstIndex(where: { $0.id == id }) {
+                tasks[index].priority = priority
+            }
+        }
     }
 
     func moveTask(_ id: UUID, to day: Date?, calendar: Calendar) -> Bool {

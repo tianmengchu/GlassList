@@ -57,14 +57,18 @@ struct TaskProvider: TimelineProvider {
         do {
             let store = try TaskStore.shared()
             let tasks = try store.load()
-            // Soonest first (overdue at the top), undated tasks last; ties keep the list order.
+            // Soonest first (overdue at the top), undated tasks last; ties favor higher priority then list order.
             let pending = tasks.filter { !$0.isDone }.enumerated().sorted { lhs, rhs in
                 switch (lhs.element.scheduledDate, rhs.element.scheduledDate) {
-                case let (left?, right?) where left != right: left < right
-                case (.some, nil): true
-                case (nil, .some): false
-                default: lhs.offset < rhs.offset
+                case let (left?, right?) where left != right: return left < right
+                case (.some, nil): return true
+                case (nil, .some): return false
+                default: break
                 }
+                let leftRank = lhs.element.priority?.rawValue ?? Int.max
+                let rightRank = rhs.element.priority?.rawValue ?? Int.max
+                if leftRank != rightRank { return leftRank < rightRank }
+                return lhs.offset < rhs.offset
             }.map(\.element)
             return TaskEntry(
                 rows: Array(pending.prefix(family == .systemLarge ? 6 : 2)),
@@ -174,6 +178,9 @@ struct TaskWidgetView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
+                    if let priority = task.priority {
+                        PriorityInlineBadge(priority: priority, compact: true)
+                    }
                     Text(task.title)
                         .font(.system(size: 12, weight: .semibold))
                         .lineLimit(1)

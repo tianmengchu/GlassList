@@ -2,6 +2,42 @@ import Darwin
 import Foundation
 import Synchronization
 
+enum TaskPriority: Int, Codable, CaseIterable, Identifiable, Comparable, Sendable {
+    case p0 = 0
+    case p1 = 1
+    case p2 = 2
+
+    var id: Self { self }
+    var label: String { "P\(rawValue)" }
+    var title: String {
+        switch self {
+        case .p0: "P0 紧急"
+        case .p1: "P1 重要"
+        case .p2: "P2 普通"
+        }
+    }
+
+    static func < (lhs: Self, rhs: Self) -> Bool {
+        lhs.rawValue < rhs.rawValue
+    }
+}
+
+enum PriorityDisplayStyle: String, Codable, CaseIterable, Identifiable, Sendable {
+    case inline
+    case edgeTag
+    case cardTint
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .inline: "标题旁"
+        case .edgeTag: "伸出标签"
+        case .cardTint: "卡片着色"
+        }
+    }
+}
+
 struct Todo: Codable, Identifiable, Equatable, Sendable {
     let id: UUID
     var title: String
@@ -10,6 +46,7 @@ struct Todo: Codable, Identifiable, Equatable, Sendable {
     var reminderAt: Date?
     var scheduledDay: Date?
     var note: String?
+    var priority: TaskPriority?
 
     var scheduledDate: Date? { reminderAt ?? scheduledDay }
 
@@ -64,6 +101,18 @@ enum GlassList {
 
 struct TaskDisplaySettings: Codable, Equatable, Sendable {
     var showsCountdown = true
+    var priorityStyle: PriorityDisplayStyle = .inline
+
+    init(showsCountdown: Bool = true, priorityStyle: PriorityDisplayStyle = .inline) {
+        self.showsCountdown = showsCountdown
+        self.priorityStyle = priorityStyle
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        showsCountdown = try container.decodeIfPresent(Bool.self, forKey: .showsCountdown) ?? true
+        priorityStyle = try container.decodeIfPresent(PriorityDisplayStyle.self, forKey: .priorityStyle) ?? .inline
+    }
 }
 
 /// Decodes each element on its own so one damaged entry doesn't hide the whole list.

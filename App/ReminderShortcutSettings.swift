@@ -62,11 +62,13 @@ struct ReminderShortcut: Codable, Identifiable {
 final class ReminderShortcutSettings {
     private static let key = "reminderShortcutOptions"
     private static let dockColorKey = "dockTabColor"
+    private static let dockWidthKey = "dockListWidth"
     private static let themeKey = "appTheme"
     private static let defaultDockColor = DetailColor(red: 0.12, green: 0.38, blue: 0.34)
     static let maximum = 10
     private(set) var colors = DetailColors()
     private(set) var customDockTabColor: DetailColor?
+    private(set) var dockListWidth: DockListWidth = .standard
     var dockTabColor: DetailColor {
         if let customDockTabColor { return customDockTabColor }
         if theme.preset == .standard && theme.day == nil { return Self.defaultDockColor }
@@ -106,6 +108,10 @@ final class ReminderShortcutSettings {
         if let data = UserDefaults.standard.data(forKey: Self.dockColorKey),
            let saved = try? JSONDecoder().decode(DetailColor.self, from: data) {
             customDockTabColor = saved
+        }
+        if let rawWidth = UserDefaults.standard.string(forKey: Self.dockWidthKey),
+           let savedWidth = DockListWidth(rawValue: rawWidth) {
+            dockListWidth = savedWidth
         }
     }
 
@@ -154,8 +160,22 @@ final class ReminderShortcutSettings {
     }
 
     func setShowsCountdown(_ showsCountdown: Bool) {
+        updateDisplaySettings { $0.showsCountdown = showsCountdown }
+    }
+
+    func setPriorityStyle(_ style: PriorityDisplayStyle) {
+        updateDisplaySettings { $0.priorityStyle = style }
+    }
+
+    func setDockListWidth(_ width: DockListWidth) {
+        guard width != dockListWidth else { return }
+        dockListWidth = width
+        UserDefaults.standard.set(width.rawValue, forKey: Self.dockWidthKey)
+    }
+
+    private func updateDisplaySettings(_ edit: (inout TaskDisplaySettings) -> Void) {
         do {
-            display = try TaskStore.shared().updateDisplaySettings { $0.showsCountdown = showsCountdown }
+            display = try TaskStore.shared().updateDisplaySettings(edit)
             displaySaveFailed = false
             WidgetCenter.shared.reloadTimelines(ofKind: GlassList.widgetKind)
         } catch {
@@ -255,6 +275,44 @@ struct ReminderSettingsView: View {
                         set: { settings.setShowsCountdown($0) }
                     ))
                     .help("同时控制主窗口、侧边清单和桌面小组件的倒计时")
+
+                    LabeledContent("优先级样式") {
+                        Picker("优先级样式", selection: Binding(
+                            get: { settings.display.priorityStyle },
+                            set: { settings.setPriorityStyle($0) }
+                        )) {
+                            ForEach(PriorityDisplayStyle.allCases) { style in
+                                Text(style.title).tag(style)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(width: 244)
+                    }
+                    .help("选择 P0 / P1 / P2 优先级在主窗口和侧边清单中的展示方式")
+
+                    priorityStylePreview
+
+                    LabeledContent("侧边清单宽度") {
+                        HStack(spacing: 8) {
+                            Text("\(Int(settings.dockListWidth.points)) pt")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            Picker("侧边清单宽度", selection: Binding(
+                                get: { settings.dockListWidth },
+                                set: { settings.setDockListWidth($0) }
+                            )) {
+                                ForEach(DockListWidth.allCases) { width in
+                                    Text(width.title).tag(width)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .frame(width: 224)
+                        }
+                    }
+                    .help("调整侧边贴合清单滑出后的窗口宽度（实时生效）")
+
                     if settings.displaySaveFailed {
                         Text("暂时无法保存显示设置，请重试。")
                             .foregroundStyle(.red)
@@ -489,6 +547,131 @@ struct ReminderSettingsView: View {
             get: { settings.theme.palette(for: themeScheme)[keyPath: keyPath].swatch },
             set: { settings.updateThemeColor($0, at: keyPath, for: themeScheme) }
         ))
+    }
+
+    private var priorityStylePreview: some View {
+        let palette = appPalette ?? settings.theme.palette(for: scheme)
+        let selected = settings.display.priorityStyle
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                priorityStylePreviewCard(style: .inline, selected: selected == .inline, palette: palette) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "circle")
+                            .font(.system(size: 12))
+                            .foregroundStyle(palette.secondaryText)
+                        PriorityInlineBadge(priority: .p0, compact: true)
+                        Text("发布新版本")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 32)
+                    .background(palette.surface.swatch, in: .rect(cornerRadius: 9))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 9)
+                            .strokeBorder(palette.text.swatch.opacity(0.08))
+                            .allowsHitTesting(false)
+                    }
+                }
+
+                priorityStylePreviewCard(style: .edgeTag, selected: selected == .edgeTag, palette: palette) {
+                    HStack(spacing: 0) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "circle")
+                                .font(.system(size: 12))
+                                .foregroundStyle(palette.secondaryText)
+                            Text("发布新版本")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 8)
+                        .frame(height: 32)
+                        .background(palette.surface.swatch, in: .rect(cornerRadius: 9))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 9)
+                                .strokeBorder(palette.text.swatch.opacity(0.08))
+                                .allowsHitTesting(false)
+                        }
+                        PriorityEdgeTab(priority: .p0, compact: true)
+                    }
+                }
+
+                priorityStylePreviewCard(style: .cardTint, selected: selected == .cardTint, palette: palette) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "circle")
+                            .font(.system(size: 12))
+                            .foregroundStyle(palette.secondaryText)
+                        Text("发布新版本")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 32)
+                    .background {
+                        let shape = RoundedRectangle(cornerRadius: 9)
+                        shape.fill(palette.surface.swatch)
+                        shape.fill(TaskPriority.p0.tint.opacity(0.14))
+                    }
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 9)
+                            .strokeBorder(TaskPriority.p0.tint.opacity(0.58), lineWidth: 1.2)
+                            .allowsHitTesting(false)
+                    }
+                }
+            }
+
+            HStack(spacing: 12) {
+                ForEach(TaskPriority.allCases) { level in
+                    HStack(spacing: 4) {
+                        Circle().fill(level.tint).frame(width: 7, height: 7)
+                        Text(level.title)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .padding(.horizontal, 2)
+        }
+    }
+
+    private func priorityStylePreviewCard<Preview: View>(
+        style: PriorityDisplayStyle,
+        selected: Bool,
+        palette: AppPalette,
+        @ViewBuilder preview: () -> Preview
+    ) -> some View {
+        Button {
+            settings.setPriorityStyle(style)
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                preview()
+                HStack(spacing: 4) {
+                    Text(style.title)
+                        .font(.caption.weight(.semibold))
+                    Spacer(minLength: 0)
+                    if selected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(palette.accent.swatch)
+                    }
+                }
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(palette.background.swatch.opacity(0.75), in: .rect(cornerRadius: 10))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(selected ? palette.accent.swatch.opacity(0.75) : palette.text.swatch.opacity(0.10),
+                                  lineWidth: selected ? 1.2 : 0.8)
+                    .allowsHitTesting(false)
+            }
+            .contentShape(.rect(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
