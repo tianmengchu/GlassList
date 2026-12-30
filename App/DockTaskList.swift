@@ -29,6 +29,7 @@ struct DockTaskList: View {
     @State private var dates = TaskDatePresentation()
     @State private var editor: Editor?
     @State private var showingDatePicker = false
+    @State private var showingOpacityPicker = false
     @State private var saveMessage: String?
     @State private var recentlyDeleted: TaskListModel.DeletedTask?
     @State private var undoHideTask: Task<Void, Never>?
@@ -38,7 +39,15 @@ struct DockTaskList: View {
     private var scheme: ColorScheme { displayMode.colorScheme ?? systemScheme }
     private var palette: AppPalette { settings.theme.palette(for: scheme) }
     private var accent: Color { palette.accent.swatch }
-    private var surface: Color { palette.surface.swatch.opacity(0.42) }
+    private var glassAlpha: Double { min(1.0, settings.dockListOpacity * 1.4) }
+    private var backgroundTintAlpha: Double { settings.dockListOpacity * 0.94 }
+    private var borderAlpha: Double {
+        max(0.05, settings.dockListOpacity * (scheme == .dark ? 0.20 : 0.16))
+    }
+    private var surface: Color {
+        let factor = scheme == .dark ? 0.72 : 0.85
+        return palette.surface.swatch.opacity(min(0.92, max(0.16, settings.dockListOpacity * factor)))
+    }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: radius)
@@ -55,10 +64,10 @@ struct DockTaskList: View {
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
-            DockGlass(radius: radius)
-                .overlay { shape.fill(palette.background.swatch.opacity(0.46)).allowsHitTesting(false) }
+            DockGlass(radius: radius, alpha: glassAlpha)
+                .overlay { shape.fill(palette.background.swatch.opacity(backgroundTintAlpha)).allowsHitTesting(false) }
         }
-        .overlay { shape.strokeBorder(.primary.opacity(0.12)).allowsHitTesting(false) }
+        .overlay { shape.strokeBorder(.primary.opacity(borderAlpha)).allowsHitTesting(false) }
         .environment(\.colorScheme, scheme)
         .environment(\.appPalette, palette)
         .foregroundStyle(palette.text.swatch)
@@ -66,7 +75,7 @@ struct DockTaskList: View {
         .allowsWindowActivationEvents()
         .onChange(of: composerFocused && !draft.isEmpty) { _, isEditing in draftEditingChanged(isEditing) }
         .onChange(of: editor != nil) { _, isVisible in editorVisibilityChanged(isVisible) }
-        .onChange(of: showingDatePicker) { _, isVisible in datePickerVisibilityChanged(isVisible) }
+        .onChange(of: showingDatePicker || showingOpacityPicker) { _, isVisible in datePickerVisibilityChanged(isVisible) }
     }
 
     private var listContent: some View {
@@ -131,6 +140,21 @@ struct DockTaskList: View {
                 .font(.system(size: 16, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
             Spacer()
+            Button("调整透明度", systemImage: "drop.halffull") { showingOpacityPicker.toggle() }
+                .labelStyle(.iconOnly)
+                .buttonStyle(ThemeButtonStyle())
+                .controlSize(.small)
+                .help("调整侧边栏透明度")
+                .popover(isPresented: $showingOpacityPicker) {
+                    OpacityPopover(
+                        title: "侧边栏透明度",
+                        palette: palette,
+                        opacity: Binding(
+                            get: { settings.dockListOpacity },
+                            set: { settings.setDockListOpacity($0) }
+                        )
+                    )
+                }
             Button("恢复默认显示", systemImage: "arrow.counterclockwise") { resetDates(now: now) }
                 .labelStyle(.iconOnly)
                 .buttonStyle(ThemeButtonStyle())
@@ -222,6 +246,7 @@ struct DockTaskList: View {
 
     private func openEditor(_ destination: Editor) {
         showingDatePicker = false
+        showingOpacityPicker = false
         saveMessage = nil
         composerFocused = false
         editor = destination
@@ -397,7 +422,7 @@ struct DockTaskList: View {
     }
 }
 
-private struct DockDetailTags: Layout {
+struct DockDetailTags: Layout {
     private let spacing: CGFloat = 4
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -425,7 +450,7 @@ private struct DockDetailTags: Layout {
     }
 }
 
-private struct DockDatePicker: View {
+struct DockDatePicker: View {
     let now: Date
     let palette: AppPalette
     let taskDays: Set<Date>
@@ -615,20 +640,80 @@ extension View {
     }
 }
 
+struct OpacityPopover: View {
+    let title: String
+    let palette: AppPalette
+    @Binding var opacity: Double
+
+    private let presets: [(label: String, value: Double)] = [
+        ("通透", 0.15),
+        ("半透", 0.50),
+        ("磨砂", 0.80),
+        ("不透明", 1.00)
+    ]
+
+    var body: some View {
+        let accent = palette.accent.swatch
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(title)
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Text("\(Int(round(opacity * 100)))%")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+
+            Slider(value: $opacity, in: 0...1)
+
+            HStack(spacing: 6) {
+                ForEach(presets, id: \.label) { preset in
+                    let active = abs(opacity - preset.value) < 0.03
+                    Button {
+                        opacity = preset.value
+                    } label: {
+                        Text(preset.label)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(active ? accent : .primary)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 26)
+                            .background(active ? accent.opacity(0.16) : .primary.opacity(0.06), in: .capsule)
+                            .overlay {
+                                Capsule()
+                                    .strokeBorder(active ? accent.opacity(0.42) : .clear, lineWidth: 0.7)
+                                    .allowsHitTesting(false)
+                            }
+                            .contentShape(.capsule)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(14)
+        .frame(width: 224)
+    }
+}
+
 private struct DockGlass: NSViewRepresentable {
     @Environment(\.colorScheme) private var scheme
     let radius: CGFloat
+    let alpha: Double
 
     func makeNSView(context: Context) -> GlassView {
         let view = GlassView(radius: radius)
         view.material = .popover
         view.blendingMode = .behindWindow
         view.state = .active
+        view.alphaValue = alpha
+        view.isHidden = alpha <= 0.001
         return view
     }
 
     func updateNSView(_ view: GlassView, context: Context) {
         view.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+        view.alphaValue = alpha
+        view.isHidden = alpha <= 0.001
     }
 
     final class GlassView: NSVisualEffectView {

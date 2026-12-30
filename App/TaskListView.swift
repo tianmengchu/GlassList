@@ -46,6 +46,7 @@ struct TaskListView: View {
     @Environment(ReminderShortcutSettings.self) private var detailSettings
     @Environment(TaskListModel.self) private var model
     @Environment(WindowDock.self) private var windowDock
+    @Environment(DesktopWidgetController.self) private var desktopWidget
     @Environment(AppUpdates.self) private var updates
     @AppStorage("windowDisplayMode") private var displayMode: DisplayMode = .system
     @AppStorage("strikeCompletedOnHome") private var strikeCompletedOnHome = false
@@ -135,7 +136,10 @@ struct TaskListView: View {
                 searchFocused = true
             }
         }
-        .task { model.reload(refreshWidget: true) }
+        .task {
+            model.reload(refreshWidget: true)
+            desktopWidget.configure(model: model, settings: detailSettings, windowDock: windowDock)
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { model.reload() }
         }
@@ -610,6 +614,23 @@ struct TaskListView: View {
             .accessibilityLabel("搜索待办")
 
             datePickerButton(now: now)
+
+            Button {
+                desktopWidget.toggle()
+            } label: {
+                headerActionContent("桌面小窗", symbol: "macwindow.on.rectangle")
+                    .modifier(HeaderActionChrome(palette: palette))
+                    .overlay {
+                        if desktopWidget.isVisible {
+                            RoundedRectangle(cornerRadius: 9)
+                                .strokeBorder(accent.opacity(0.65), lineWidth: 1.2)
+                                .allowsHitTesting(false)
+                        }
+                    }
+            }
+            .buttonStyle(.plain)
+            .help(desktopWidget.isVisible ? "隐藏桌面小窗" : "显示桌面小窗")
+            .accessibilityLabel(desktopWidget.isVisible ? "桌面小窗（已开启）" : "桌面小窗")
 
             Menu {
                 ForEach(DockEdge.allCases) { edge in

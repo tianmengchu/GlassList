@@ -159,6 +159,10 @@ struct TaskStore: Sendable {
         directory.appending(path: "display-settings.json")
     }
 
+    private var themeFile: URL {
+        directory.appending(path: "theme.json")
+    }
+
     func load() throws -> [Todo] {
         try loadTasks().tasks
     }
@@ -176,6 +180,10 @@ struct TaskStore: Sendable {
 
     func loadDisplaySettings() throws -> TaskDisplaySettings {
         try read(displaySettingsFile, default: TaskDisplaySettings(), recover: { _ in TaskDisplaySettings() }).value
+    }
+
+    func loadTheme() throws -> AppTheme {
+        try read(themeFile, default: AppTheme(), recover: { _ in AppTheme() }).value
     }
 
     private static func salvageTasks(_ data: Data) -> [Todo] {
@@ -211,6 +219,11 @@ struct TaskStore: Sendable {
     func updateDisplaySettings(_ edit: (inout TaskDisplaySettings) -> Void) throws -> TaskDisplaySettings {
         try update(displaySettingsFile, lock: "display-settings.lock", default: TaskDisplaySettings(),
                    recover: { _ in TaskDisplaySettings() }, edit)
+    }
+
+    @discardableResult
+    func updateTheme(_ edit: (inout AppTheme) -> Void) throws -> AppTheme {
+        try update(themeFile, lock: "theme.lock", default: AppTheme(), recover: { _ in AppTheme() }, edit)
     }
 
     // Lock a separate file so atomic replacements never replace the lock itself.

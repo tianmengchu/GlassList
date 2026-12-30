@@ -11,8 +11,10 @@ struct CompleteTaskIntent: AppIntent {
     static let description = IntentDescription("在一个完美的todolist中勾选一条待办。")
     static let isDiscoverable = false
     static var supportedModes: IntentModes { .background }
+    #if compiler(>=6.3)
     @available(macOS 27.0, *)
     static var allowedExecutionTargets: IntentExecutionTargets { .widgetKitExtension }
+    #endif
 
     @Parameter(title: "待办编号")
     var taskID: String
@@ -129,8 +131,10 @@ struct SetWidgetAppearanceIntent: AppIntent {
     static let description = IntentDescription("更改这个尺寸的一个完美的todolist小组件的显示模式。")
     static let isDiscoverable = false
     static var supportedModes: IntentModes { .background }
+    #if compiler(>=6.3)
     @available(macOS 27.0, *)
     static var allowedExecutionTargets: IntentExecutionTargets { .widgetKitExtension }
+    #endif
 
     @Parameter(title: "尺寸")
     var sizeID: String

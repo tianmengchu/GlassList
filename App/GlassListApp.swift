@@ -14,12 +14,14 @@ struct GlassListApp: App {
     @State private var updates = AppUpdates()
     @State private var model = TaskListModel()
     @State private var windowDock = WindowDock()
+    @State private var desktopWidget = DesktopWidgetController()
 
     var body: some Scene {
         Window("一个完美的todolist", id: Self.listWindowID) {
             TaskListView()
                 .environment(model)
                 .environment(windowDock)
+                .environment(desktopWidget)
                 .environment(shortcutSettings)
                 .environment(updates)
                 .frame(minWidth: 660, minHeight: 480)
@@ -48,7 +50,7 @@ struct GlassListApp: App {
         }
 
         MenuBarExtra {
-            GlassListMenu(windowDock: windowDock)
+            GlassListMenu(windowDock: windowDock, desktopWidget: desktopWidget)
                 .environment(updates)
         } label: {
             Label("一个完美的todolist", systemImage: updates.available == nil ? "checkmark.square" : "arrow.down.circle")
@@ -60,12 +62,25 @@ private struct GlassListMenu: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(AppUpdates.self) private var updates
     let windowDock: WindowDock
+    let desktopWidget: DesktopWidgetController
 
     var body: some View {
         Button("打开一个完美的todolist") {
             if !windowDock.bringMainWindowForward() {
                 NSApp.activate()
                 openWindow(id: GlassListApp.listWindowID)
+            }
+        }
+        Divider()
+        Button(desktopWidget.isVisible ? "隐藏桌面小组件" : "显示桌面小组件") {
+            desktopWidget.toggle()
+        }
+        if desktopWidget.isVisible {
+            Button(desktopWidget.isLocked ? "解锁桌面小组件" : "锁定桌面小组件") {
+                desktopWidget.setLocked(!desktopWidget.isLocked)
+            }
+            Button("复位桌面小组件位置") {
+                desktopWidget.resetPosition()
             }
         }
         Divider()

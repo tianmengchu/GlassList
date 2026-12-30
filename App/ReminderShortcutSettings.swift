@@ -63,12 +63,16 @@ final class ReminderShortcutSettings {
     private static let key = "reminderShortcutOptions"
     private static let dockColorKey = "dockTabColor"
     private static let dockWidthKey = "dockListWidth"
+    private static let dockOpacityKey = "dockListOpacity"
+    static let defaultDockOpacity = 0.52
+    static let opacityRange: ClosedRange<Double> = 0.0...1.0
     private static let themeKey = "appTheme"
     private static let defaultDockColor = DetailColor(red: 0.12, green: 0.38, blue: 0.34)
     static let maximum = 10
     private(set) var colors = DetailColors()
     private(set) var customDockTabColor: DetailColor?
     private(set) var dockListWidth: DockListWidth = .standard
+    private(set) var dockListOpacity: Double = ReminderShortcutSettings.defaultDockOpacity
     var dockTabColor: DetailColor {
         if let customDockTabColor { return customDockTabColor }
         if theme.preset == .standard && theme.day == nil { return Self.defaultDockColor }
@@ -82,9 +86,11 @@ final class ReminderShortcutSettings {
             if let data = try? JSONEncoder().encode(theme) {
                 UserDefaults.standard.set(data, forKey: Self.themeKey)
             }
+            syncThemeToStore()
         }
     }
     @ObservationIgnored private var colorSave: Task<Void, Never>?
+    @ObservationIgnored private var themeSave: Task<Void, Never>?
     var items: [ReminderShortcut] {
         didSet {
             if let data = try? JSONEncoder().encode(items) {
@@ -97,13 +103,20 @@ final class ReminderShortcutSettings {
         let stored = UserDefaults.standard.data(forKey: Self.key)
         let decoded = stored.flatMap { try? JSONDecoder().decode([ReminderShortcut].self, from: $0) }
         items = Array((decoded ?? ReminderShortcut.defaults).prefix(Self.maximum))
+        var hadDefaultsTheme = false
         if let data = UserDefaults.standard.data(forKey: Self.themeKey),
            let saved = try? JSONDecoder().decode(AppTheme.self, from: data) {
             theme = saved
+            hadDefaultsTheme = true
         }
         if let store = try? TaskStore.shared() {
             colors = (try? store.loadDetailColors()) ?? DetailColors()
             display = (try? store.loadDisplaySettings()) ?? TaskDisplaySettings()
+            if hadDefaultsTheme {
+                _ = try? store.updateTheme { $0 = theme }
+            } else if let storedTheme = try? store.loadTheme() {
+                theme = storedTheme
+            }
         }
         if let data = UserDefaults.standard.data(forKey: Self.dockColorKey),
            let saved = try? JSONDecoder().decode(DetailColor.self, from: data) {
@@ -112,6 +125,10 @@ final class ReminderShortcutSettings {
         if let rawWidth = UserDefaults.standard.string(forKey: Self.dockWidthKey),
            let savedWidth = DockListWidth(rawValue: rawWidth) {
             dockListWidth = savedWidth
+        }
+        if UserDefaults.standard.object(forKey: Self.dockOpacityKey) != nil {
+            let stored = UserDefaults.standard.double(forKey: Self.dockOpacityKey)
+            dockListOpacity = min(Self.opacityRange.upperBound, max(Self.opacityRange.lowerBound, stored))
         }
     }
 
@@ -159,6 +176,16 @@ final class ReminderShortcutSettings {
         theme.setColor(color, at: keyPath, for: scheme)
     }
 
+    private func syncThemeToStore() {
+        themeSave?.cancel()
+        themeSave = Task { [theme] in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            _ = try? TaskStore.shared().updateTheme { $0 = theme }
+            WidgetCenter.shared.reloadTimelines(ofKind: GlassList.widgetKind)
+        }
+    }
+
     func setShowsCountdown(_ showsCountdown: Bool) {
         updateDisplaySettings { $0.showsCountdown = showsCountdown }
     }
@@ -171,6 +198,12 @@ final class ReminderShortcutSettings {
         guard width != dockListWidth else { return }
         dockListWidth = width
         UserDefaults.standard.set(width.rawValue, forKey: Self.dockWidthKey)
+    }
+
+    func setDockListOpacity(_ value: Double) {
+        let clamped = min(Self.opacityRange.upperBound, max(Self.opacityRange.lowerBound, value))
+        dockListOpacity = clamped
+        UserDefaults.standard.set(clamped, forKey: Self.dockOpacityKey)
     }
 
     private func updateDisplaySettings(_ edit: (inout TaskDisplaySettings) -> Void) {
@@ -186,6 +219,7 @@ final class ReminderShortcutSettings {
 
 struct ReminderSettingsView: View {
     @Environment(ReminderShortcutSettings.self) private var settings
+    @Environment(DesktopWidgetController.self) private var desktopWidget
     @Environment(AppUpdates.self) private var updates
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var scheme
@@ -227,6 +261,51 @@ struct ReminderSettingsView: View {
 
                     settingsToggle("启动时自动贴边", isOn: $autoDockAtLaunch)
                         .help("沿用上次选择的贴边方向，首次默认贴合右侧。")
+                }
+
+                settingsGroup("桌面小组件") {
+                    settingsToggle("显示桌面小组件", isOn: Binding(
+                        get: { desktopWidget.isVisible },
+                        set: { desktopWidget.setVisible($0) }
+                    ))
+                    settingsToggle("锁定位置与大小", isOn: Binding(
+                        get: { desktopWidget.isLocked },
+                        set: { desktopWidget.setLocked($0) }
+                    ))
+                    .disabled(!desktopWidget.isVisible)
+                    LabeledContent("背景透明度") {
+                        HStack(spacing: 8) {
+                            Slider(value: Binding(
+                                get: { desktopWidget.opacity },
+                                set: { desktopWidget.setOpacity($0) }
+                            ), in: DesktopWidgetController.opacityRange)
+                            .frame(width: 150)
+                            Text("\(Int(round(desktopWidget.opacity * 100)))%")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .frame(width: 36, alignment: .trailing)
+                        }
+                    }
+                    LabeledContent("小组件外观") {
+                        Picker("小组件外观", selection: Binding(
+                            get: { desktopWidget.appearance },
+                            set: { desktopWidget.setAppearance($0) }
+                        )) {
+                            ForEach(DisplayMode.allCases) { mode in
+                                Text(mode.title).tag(mode)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(width: 210)
+                    }
+                    Button("复位桌面小组件位置") {
+                        desktopWidget.resetPosition()
+                    }
+                    .disabled(!desktopWidget.isVisible)
+                    Text("内置桌面层级贴纸窗口，无需 Apple 开发者签名即可在任意 Mac 上使用；支持直接勾选、滚动、右键改优先级/删除及底部快速新建。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
 
                 settingsGroup("版本与更新") {
@@ -312,6 +391,21 @@ struct ReminderSettingsView: View {
                         }
                     }
                     .help("调整侧边贴合清单滑出后的窗口宽度（实时生效）")
+
+                    LabeledContent("侧边清单透明度") {
+                        HStack(spacing: 8) {
+                            Slider(value: Binding(
+                                get: { settings.dockListOpacity },
+                                set: { settings.setDockListOpacity($0) }
+                            ), in: ReminderShortcutSettings.opacityRange)
+                            .frame(width: 150)
+                            Text("\(Int(round(settings.dockListOpacity * 100)))%")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .frame(width: 36, alignment: .trailing)
+                        }
+                    }
+                    .help("自由调整侧边贴合清单的背景与毛玻璃透明度（实时生效）")
 
                     if settings.displaySaveFailed {
                         Text("暂时无法保存显示设置，请重试。")
