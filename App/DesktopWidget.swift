@@ -281,22 +281,6 @@ private final class DesktopWidgetPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-private enum DesktopFilter: String, CaseIterable, Identifiable {
-    case pending = "待办"
-    case completed = "已完成"
-    case all = "全部"
-
-    var id: Self { self }
-
-    func contains(_ task: Todo) -> Bool {
-        switch self {
-        case .pending: !task.isDone
-        case .completed: task.isDone
-        case .all: true
-        }
-    }
-}
-
 struct DesktopWidgetView: View {
     private enum Editor {
         case new
@@ -318,7 +302,6 @@ struct DesktopWidgetView: View {
     @AppStorage("homeCompletedRetentionDays") private var retentionDays = 0
     @AppStorage("desktopWidgetSelectedDates") private var storedDates = Data()
 
-    @State private var filter: DesktopFilter = .pending
     @State private var searchQuery = ""
     @State private var showingSearch = false
     @State private var dates = TaskDatePresentation()
@@ -402,7 +385,6 @@ struct DesktopWidgetView: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 topBar(now: now)
-                filterBar
 
                 if showingSearch {
                     searchBar
@@ -431,9 +413,9 @@ struct DesktopWidgetView: View {
             now: now,
             calendar: calendar,
             additionalDay: dates.additionalDay,
-            visibleDays: selectedDays.isEmpty ? nil : selectedDays
+            visibleDays: selectedDays
         )
-        return (!trimmedSearch.isEmpty || filter == .completed)
+        return !trimmedSearch.isEmpty
             ? rawGroups.filter { !$0.tasks.isEmpty }
             : rawGroups
     }
@@ -444,8 +426,6 @@ struct DesktopWidgetView: View {
             emptyState(symbol: "exclamationmark.circle", title: "清单暂不可用", detail: "请返回应用后再试一次。")
         } else if !trimmedSearch.isEmpty && groups.isEmpty {
             emptyState(symbol: "magnifyingglass", title: "没有找到匹配的待办", detail: "换个关键词试试，或按 Esc 清除搜索。")
-        } else if filter == .completed && groups.isEmpty {
-            emptyState(symbol: "checkmark.circle", title: "还没有完成的待办", detail: "勾选后的待办会出现在这里。")
         } else {
             dateSections(groups: groups, now: now)
         }
@@ -458,7 +438,7 @@ struct DesktopWidgetView: View {
             tint: accent,
             dates: $dates,
             compact: true,
-            removeDay: selectedDays.isEmpty ? nil : { (date: Date) in removeDate(date) },
+            removeDay: { (date: Date) in removeDate(date) },
             move: { (id: UUID, group: TaskDateGroup.ID) in
                 let moved = model.moveTask(id, to: group.day, calendar: calendar)
                 saveMessage = nil
@@ -473,15 +453,11 @@ struct DesktopWidgetView: View {
     }
 
     private func visibleTasks(at now: Date) -> [Todo] {
-        let base: [Todo] = if filter == .pending {
-            model.homeTasks(
-                at: now,
-                includeCompleted: strikeCompletedOnHome,
-                retentionDays: retentionDays
-            )
-        } else {
-            model.tasks.filter(filter.contains)
-        }
+        let base = model.homeTasks(
+            at: now,
+            includeCompleted: strikeCompletedOnHome,
+            retentionDays: retentionDays
+        )
         guard !trimmedSearch.isEmpty else { return base }
         return base.filter {
             $0.title.localizedCaseInsensitiveContains(trimmedSearch)
@@ -525,29 +501,25 @@ struct DesktopWidgetView: View {
                 }
 
                 if !selectedDays.isEmpty {
-                    headerIconButton("arrow.counterclockwise", label: "显示全部日期") {
+                    headerIconButton("arrow.counterclockwise", label: "恢复默认显示：今天和未安排日期") {
                         resetDates(now: now)
                     }
                 }
 
                 headerIconButton(
                     "calendar.badge.plus",
-                    label: "按日期筛选",
+                    label: "添加日期",
                     active: !selectedDays.isEmpty || showingDatePicker
                 ) {
                     showingDatePicker.toggle()
                 }
                 .popover(isPresented: $showingDatePicker) {
-                    let taskDays = Set(
-                        model.tasks.lazy
-                            .filter { !$0.isDone }
-                            .compactMap(\.scheduledDate)
-                            .map { calendar.startOfDay(for: $0) }
-                    )
+                    let daySummary = CalendarDaySummary(tasks: model.tasks, calendar: calendar)
                     DockDatePicker(
                         now: now,
                         palette: palette,
-                        taskDays: taskDays,
+                        daySummary: daySummary,
+                        dayStyle: settings.calendarDayStyle,
                         selectedDays: Binding(get: { selectedDays }, set: storeDates),
                         reset: { resetDates(now: now) },
                         finish: { showingDatePicker = false }
@@ -597,40 +569,6 @@ struct DesktopWidgetView: View {
             }
         }
         .frame(height: 24)
-    }
-
-    private var filterBar: some View {
-        HStack(spacing: 4) {
-            ForEach(DesktopFilter.allCases) { item in
-                let selected = filter == item
-                let count = model.tasks.count(where: item.contains)
-                Button {
-                    filter = item
-                    saveMessage = nil
-                    errorMessage = nil
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(item.rawValue)
-                        Text(count, format: .number)
-                            .font(.system(size: 10, weight: .medium, design: .monospaced))
-                            .foregroundStyle(selected ? accent : secondaryInk.opacity(0.8))
-                    }
-                    .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
-                    .foregroundStyle(selected ? accent : secondaryInk)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 26)
-                    .background(selected ? accent.opacity(0.14) : ink.opacity(0.045), in: .rect(cornerRadius: 8))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 8)
-                            .strokeBorder(selected ? accent.opacity(0.32) : .clear, lineWidth: 0.7)
-                            .allowsHitTesting(false)
-                    }
-                    .contentShape(.rect(cornerRadius: 8))
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-            }
-        }
     }
 
     private var searchBar: some View {
@@ -699,12 +637,10 @@ struct DesktopWidgetView: View {
     private var selectedDays: Set<Date> {
         let entries = (try? JSONDecoder().decode([DateComponents].self, from: storedDates)) ?? []
         let gregorian = civilCalendar
-        let today = calendar.startOfDay(for: .now)
         return Set(
             entries
                 .compactMap { gregorian.date(from: $0) }
                 .map { calendar.startOfDay(for: $0) }
-                .filter { $0 >= today }
         )
     }
 
@@ -771,7 +707,7 @@ struct DesktopWidgetView: View {
                                         compact: true,
                                         stretchesVertically: true
                                     ) {
-                                        Text(date, format: .dateTime.month(.defaultDigits).day().hour().minute())
+                                        Text(TaskDateText.reminder(date, relativeTo: now, calendar: calendar))
                                     }
                                 }
                                 if let note = task.note {
@@ -971,11 +907,10 @@ struct DesktopWidgetView: View {
         }
         if id == nil {
             draft = ""
-            if filter == .completed { filter = .pending }
         }
         errorMessage = nil
         if let day = (reminder ?? day).map({ calendar.startOfDay(for: $0) }) {
-            if selectedDays.isEmpty || day <= calendar.startOfDay(for: .now) || selectedDays.contains(day) {
+            if day <= calendar.startOfDay(for: .now) || selectedDays.contains(day) {
                 dates.reveal(.day(day))
             } else {
                 let label = day.formatted(.dateTime.month().day().locale(Locale(identifier: "zh_CN")))

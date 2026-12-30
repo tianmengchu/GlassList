@@ -27,8 +27,10 @@ struct TaskDateGroup: Identifiable {
             let overdue = byDay.compactMap { day, items in
                 day.flatMap { $0 < today && items.contains { !$0.isDone } ? $0 : nil }
             }
-            let upcoming = visibleDays.filter { $0 > today }
-            orderedDays = overdue.sorted() + [today] + upcoming.sorted()
+            var days = Set(overdue)
+            days.insert(today)
+            days.formUnion(visibleDays)
+            orderedDays = days.sorted()
         } else {
             var days = Set(byDay.keys.compactMap { $0 })
             days.formUnion([today, tomorrow, additionalDay].compactMap { $0 })
@@ -148,8 +150,9 @@ struct TaskDateSections<Row: View>: View {
     }
 
     private func removal(for group: TaskDateGroup) -> (() -> Void)? {
-        // Only upcoming days can be removed; earlier days appear because they still hold unfinished tasks.
-        guard let day = group.id.day, let removeDay, day > calendar.startOfDay(for: now) else { return nil }
+        guard let day = group.id.day, let removeDay else { return nil }
+        let today = calendar.startOfDay(for: now)
+        if day == today || group.isOverdue(at: now, calendar: calendar) { return nil }
         return { removeDay(day) }
     }
 }

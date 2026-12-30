@@ -99,6 +99,35 @@ enum GlassList {
     static let newTaskURL = URL(string: "glasslist://new")!
 }
 
+enum TaskDateText {
+    private static let zhCN = Locale(identifier: "zh_CN")
+
+    static func reminder(_ date: Date, relativeTo now: Date = .now, calendar: Calendar = .current) -> String {
+        var style = Date.FormatStyle.dateTime
+            .month().day()
+            .hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)
+            .locale(zhCN)
+        style.calendar = calendar
+        style.timeZone = calendar.timeZone
+        if !calendar.isDate(date, equalTo: now, toGranularity: .year) {
+            style = style.year()
+        }
+        return date.formatted(style)
+    }
+
+    static func day(_ date: Date, relativeTo now: Date = .now, calendar: Calendar = .current) -> String {
+        var style = Date.FormatStyle.dateTime
+            .month().day()
+            .locale(zhCN)
+        style.calendar = calendar
+        style.timeZone = calendar.timeZone
+        if !calendar.isDate(date, equalTo: now, toGranularity: .year) {
+            style = style.year()
+        }
+        return date.formatted(style)
+    }
+}
+
 struct TaskDisplaySettings: Codable, Equatable, Sendable {
     var showsCountdown = true
     var priorityStyle: PriorityDisplayStyle = .inline

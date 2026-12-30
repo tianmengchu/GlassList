@@ -57,6 +57,23 @@ struct ReminderShortcut: Codable, Identifiable {
     }
 }
 
+enum CalendarDayStyle: String, CaseIterable, Identifiable, Sendable {
+    case dots
+    case cellTint
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .dots: "圆点标记"
+        case .cellTint: "色块着色"
+        }
+    }
+
+    static let pendingColor = Color(.sRGB, red: 0.90, green: 0.25, blue: 0.25)
+    static let completedColor = Color(.sRGB, red: 0.16, green: 0.67, blue: 0.42)
+}
+
 @Observable
 @MainActor
 final class ReminderShortcutSettings {
@@ -64,6 +81,7 @@ final class ReminderShortcutSettings {
     private static let dockColorKey = "dockTabColor"
     private static let dockWidthKey = "dockListWidth"
     private static let dockOpacityKey = "dockListOpacity"
+    private static let calendarStyleKey = "calendarDayStyle"
     static let defaultDockOpacity = 0.52
     static let opacityRange: ClosedRange<Double> = 0.0...1.0
     private static let themeKey = "appTheme"
@@ -73,6 +91,7 @@ final class ReminderShortcutSettings {
     private(set) var customDockTabColor: DetailColor?
     private(set) var dockListWidth: DockListWidth = .standard
     private(set) var dockListOpacity: Double = ReminderShortcutSettings.defaultDockOpacity
+    private(set) var calendarDayStyle: CalendarDayStyle = .dots
     var dockTabColor: DetailColor {
         if let customDockTabColor { return customDockTabColor }
         if theme.preset == .standard && theme.day == nil { return Self.defaultDockColor }
@@ -129,6 +148,10 @@ final class ReminderShortcutSettings {
         if UserDefaults.standard.object(forKey: Self.dockOpacityKey) != nil {
             let stored = UserDefaults.standard.double(forKey: Self.dockOpacityKey)
             dockListOpacity = min(Self.opacityRange.upperBound, max(Self.opacityRange.lowerBound, stored))
+        }
+        if let rawStyle = UserDefaults.standard.string(forKey: Self.calendarStyleKey),
+           let savedStyle = CalendarDayStyle(rawValue: rawStyle) {
+            calendarDayStyle = savedStyle
         }
     }
 
@@ -204,6 +227,12 @@ final class ReminderShortcutSettings {
         let clamped = min(Self.opacityRange.upperBound, max(Self.opacityRange.lowerBound, value))
         dockListOpacity = clamped
         UserDefaults.standard.set(clamped, forKey: Self.dockOpacityKey)
+    }
+
+    func setCalendarDayStyle(_ style: CalendarDayStyle) {
+        guard style != calendarDayStyle else { return }
+        calendarDayStyle = style
+        UserDefaults.standard.set(style.rawValue, forKey: Self.calendarStyleKey)
     }
 
     private func updateDisplaySettings(_ edit: (inout TaskDisplaySettings) -> Void) {
@@ -371,6 +400,23 @@ struct ReminderSettingsView: View {
                     .help("选择 P0 / P1 / P2 优先级在主窗口和侧边清单中的展示方式")
 
                     priorityStylePreview
+
+                    LabeledContent("日历标记样式") {
+                        Picker("日历标记样式", selection: Binding(
+                            get: { settings.calendarDayStyle },
+                            set: { settings.setCalendarDayStyle($0) }
+                        )) {
+                            ForEach(CalendarDayStyle.allCases) { style in
+                                Text(style.title).tag(style)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(width: 176)
+                    }
+                    .help("选择日期选择器中未完成/已完成待办的标记样式")
+
+                    calendarDayStylePreview
 
                     LabeledContent("侧边清单宽度") {
                         HStack(spacing: 8) {
@@ -766,6 +812,67 @@ struct ReminderSettingsView: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var calendarDayStylePreview: some View {
+        let palette = appPalette ?? settings.theme.palette(for: scheme)
+        let selected = settings.calendarDayStyle
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                ForEach(CalendarDayStyle.allCases) { style in
+                    let isSelected = selected == style
+                    Button {
+                        settings.setCalendarDayStyle(style)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 6) {
+                                CalendarDayCellLabel(
+                                    dayNumber: 16, isToday: false, isSelected: false,
+                                    hasPending: true, hasCompleted: false,
+                                    style: style, palette: palette, height: 28
+                                )
+                                CalendarDayCellLabel(
+                                    dayNumber: 18, isToday: false, isSelected: false,
+                                    hasPending: false, hasCompleted: true,
+                                    style: style, palette: palette, height: 28
+                                )
+                                CalendarDayCellLabel(
+                                    dayNumber: 20, isToday: false, isSelected: false,
+                                    hasPending: false, hasCompleted: false,
+                                    style: style, palette: palette, height: 28
+                                )
+                            }
+                            HStack(spacing: 4) {
+                                Text(style.title)
+                                    .font(.caption.weight(.semibold))
+                                Spacer(minLength: 0)
+                                if isSelected {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.caption)
+                                        .foregroundStyle(palette.accent.swatch)
+                                }
+                            }
+                        }
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(palette.background.swatch.opacity(0.75), in: .rect(cornerRadius: 10))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 10)
+                                .strokeBorder(isSelected ? palette.accent.swatch.opacity(0.75) : palette.text.swatch.opacity(0.10),
+                                              lineWidth: isSelected ? 1.2 : 0.8)
+                                .allowsHitTesting(false)
+                        }
+                        .contentShape(.rect(cornerRadius: 10))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
+            Text("无待办的日期将显示为灰色且不可选择")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 2)
+        }
     }
 }
 

@@ -275,8 +275,11 @@ struct TaskWidgetView: View {
                             let short = compact && Calendar.current.isDate(due, inSameDayAs: entry.date)
                             let overdue = due < entry.date
                             Label {
-                                Text(due, format: (short ? clock : clock.month(.defaultDigits).day(.defaultDigits))
-                                    .locale(Locale(identifier: "zh_CN")))
+                                if short {
+                                    Text(due, format: clock.locale(Locale(identifier: "zh_CN")))
+                                } else {
+                                    Text(TaskDateText.reminder(due, relativeTo: entry.date))
+                                }
                             } icon: {
                                 Image(systemName: "clock")
                             }
@@ -286,8 +289,7 @@ struct TaskWidgetView: View {
                         } else if let day = task.scheduledDay {
                             let overdue = day < Calendar.current.startOfDay(for: entry.date)
                             Label {
-                                Text(day, format: .dateTime.month(.defaultDigits).day(.defaultDigits)
-                                    .locale(Locale(identifier: "zh_CN")))
+                                Text(TaskDateText.day(day, relativeTo: entry.date))
                             } icon: {
                                 Image(systemName: "calendar")
                             }

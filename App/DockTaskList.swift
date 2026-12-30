@@ -100,7 +100,7 @@ struct DockTaskList: View {
                             errorMessage = moved ? nil : "无法更改待办日期。请选择其他日期，或稍后再试。"
                             if moved { dates.reveal(group) }
                         } row: { task in
-                            row(task)
+                            row(task, now: context.date)
                         }
                     }
                 }
@@ -165,9 +165,9 @@ struct DockTaskList: View {
                 .buttonStyle(ThemeButtonStyle())
                 .controlSize(.small)
                 .popover(isPresented: $showingDatePicker) {
-                    let taskDays = Set(model.tasks.lazy.filter { !$0.isDone }.compactMap(\.scheduledDate)
-                        .map { calendar.startOfDay(for: $0) })
-                    DockDatePicker(now: now, palette: palette, taskDays: taskDays,
+                    let daySummary = CalendarDaySummary(tasks: model.tasks, calendar: calendar)
+                    DockDatePicker(now: now, palette: palette, daySummary: daySummary,
+                                   dayStyle: settings.calendarDayStyle,
                                    selectedDays: Binding(get: { selectedDays }, set: storeDates),
                                    reset: { resetDates(now: now) },
                                    finish: { showingDatePicker = false })
@@ -182,13 +182,11 @@ struct DockTaskList: View {
         return gregorian
     }
 
-    /// Days the user added to the side list. Days that have already passed are dropped, so old
-    /// selections don't pile up; past days with unfinished tasks still show as overdue groups.
+    /// Days the user explicitly added to the side list (including past days if selected).
     private var selectedDays: Set<Date> {
         let entries = (try? JSONDecoder().decode([DateComponents].self, from: storedDates)) ?? []
         let gregorian = civilCalendar
-        let today = calendar.startOfDay(for: .now)
-        return Set(entries.compactMap { gregorian.date(from: $0) }.map { calendar.startOfDay(for: $0) }.filter { $0 >= today })
+        return Set(entries.compactMap { gregorian.date(from: $0) }.map { calendar.startOfDay(for: $0) })
     }
 
     private func removeDate(_ date: Date) {
@@ -271,7 +269,7 @@ struct DockTaskList: View {
         return true
     }
 
-    private func row(_ task: Todo) -> some View {
+    private func row(_ task: Todo, now: Date) -> some View {
         let priorityStyle = settings.display.priorityStyle
         return HStack(spacing: 0) {
             HStack(spacing: 8) {
@@ -305,9 +303,10 @@ struct DockTaskList: View {
                         if task.reminderAt != nil || task.note != nil {
                             DockDetailTags {
                                 if let date = task.reminderAt {
-                                    DetailTag(symbol: "clock", tint: settings.colors.time.swatch, compact: true,
+                                    let overdue = date < now && !task.isDone
+                                    DetailTag(symbol: "clock", tint: overdue ? .red : settings.colors.time.swatch, compact: true,
                                               stretchesVertically: true) {
-                                        Text(date, format: .dateTime.month(.defaultDigits).day().hour().minute())
+                                        Text(TaskDateText.reminder(date, relativeTo: now, calendar: calendar))
                                     }
                                 }
                                 if let note = task.note {
@@ -450,10 +449,153 @@ struct DockDetailTags: Layout {
     }
 }
 
+struct CalendarDaySummary {
+    let pendingDays: Set<Date>
+    let completedDays: Set<Date>
+
+    init(tasks: [Todo], calendar: Calendar) {
+        var pending = Set<Date>()
+        var completed = Set<Date>()
+        for task in tasks {
+            guard let date = task.scheduledDate else { continue }
+            let day = calendar.startOfDay(for: date)
+            if task.isDone {
+                completed.insert(day)
+            } else {
+                pending.insert(day)
+            }
+        }
+        pendingDays = pending
+        completedDays = completed
+    }
+
+    func hasPending(_ day: Date) -> Bool { pendingDays.contains(day) }
+    func hasCompleted(_ day: Date) -> Bool { completedDays.contains(day) }
+    func hasAny(_ day: Date) -> Bool { pendingDays.contains(day) || completedDays.contains(day) }
+}
+
+struct CalendarDayCellLabel: View {
+    let dayNumber: Int
+    let isToday: Bool
+    let isSelected: Bool
+    let hasPending: Bool
+    let hasCompleted: Bool
+    let style: CalendarDayStyle
+    let palette: AppPalette
+    var height: CGFloat = 31
+
+    private var tint: Color { palette.accent.swatch }
+    private var hasAny: Bool { hasPending || hasCompleted }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 7)
+        let primaryTint = hasPending ? CalendarDayStyle.pendingColor : CalendarDayStyle.completedColor
+        let textColor: Color = if !hasAny {
+            palette.secondaryText.opacity(0.38)
+        } else if style == .cellTint {
+            isSelected ? primaryTint : palette.text.swatch
+        } else {
+            isSelected ? tint : palette.text.swatch
+        }
+        let backgroundColor: Color = if !hasAny {
+            Color.primary.opacity(0.02)
+        } else if style == .cellTint {
+            primaryTint.opacity(isSelected ? 0.30 : 0.17)
+        } else {
+            isSelected ? tint.opacity(0.15) : Color.primary.opacity(0.045)
+        }
+        let checkmarkColor: Color = (hasAny && style == .cellTint) ? primaryTint : tint
+
+        Text(dayNumber, format: .number)
+            .font(.system(size: 12, weight: isSelected || (isToday && hasAny) ? .semibold : .regular).monospacedDigit())
+            .foregroundStyle(textColor)
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
+            .background(backgroundColor, in: shape)
+            .overlay {
+                if hasAny && style == .cellTint {
+                    shape
+                        .strokeBorder(primaryTint.opacity(isSelected ? 0.85 : 0.45), lineWidth: isSelected ? 1.2 : 0.8)
+                        .allowsHitTesting(false)
+                } else if isToday && !isSelected {
+                    shape
+                        .strokeBorder(tint.opacity(hasAny ? 0.5 : 0.35), lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 6, weight: .bold))
+                        .foregroundStyle(checkmarkColor)
+                        .padding(3)
+                        .accessibilityHidden(true)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if hasAny && style == .dots {
+                    HStack(spacing: 3) {
+                        if hasPending {
+                            Circle().fill(CalendarDayStyle.pendingColor).frame(width: 5, height: 5)
+                        }
+                        if hasCompleted {
+                            Circle().fill(CalendarDayStyle.completedColor).frame(width: 5, height: 5)
+                        }
+                    }
+                    .padding(.bottom, 3)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                } else if style == .cellTint && hasPending && hasCompleted {
+                    Circle().fill(CalendarDayStyle.completedColor)
+                        .frame(width: 4, height: 4)
+                        .padding(.bottom, 3)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .contentShape(.rect)
+    }
+}
+
+struct CalendarDayLegend: View {
+    let style: CalendarDayStyle
+
+    var body: some View {
+        HStack(spacing: 12) {
+            item(color: CalendarDayStyle.pendingColor, label: "未完成")
+            item(color: CalendarDayStyle.completedColor, label: "已完成")
+            item(color: Color.primary.opacity(0.20), label: "无待办", muted: true)
+        }
+        .font(.caption2)
+        .foregroundStyle(.secondary)
+    }
+
+    private func item(color: Color, label: String, muted: Bool = false) -> some View {
+        Label {
+            Text(label)
+        } icon: {
+            if style == .cellTint && !muted {
+                RoundedRectangle(cornerRadius: 2.5)
+                    .fill(color.opacity(0.24))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 2.5)
+                            .strokeBorder(color.opacity(0.65), lineWidth: 0.7)
+                    }
+                    .frame(width: 9, height: 9)
+            } else {
+                Circle()
+                    .fill(color)
+                    .frame(width: 6, height: 6)
+            }
+        }
+    }
+}
+
 struct DockDatePicker: View {
     let now: Date
     let palette: AppPalette
-    let taskDays: Set<Date>
+    let daySummary: CalendarDaySummary
+    let dayStyle: CalendarDayStyle
     @Binding var selectedDays: Set<Date>
     let reset: () -> Void
     let finish: () -> Void
@@ -466,6 +608,11 @@ struct DockDatePicker: View {
     private var monthStart: Date { calendar.dateInterval(of: .month, for: displayedMonth ?? now)?.start ?? today }
 
     var body: some View {
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: today)
+        let tomorrowEnabled = tomorrow.map(daySummary.hasAny) ?? false
+        let weekEnabled = !upcomingDaysWithTasks(in: .weekOfYear).isEmpty
+        let monthEnabled = !upcomingDaysWithTasks(in: .month).isEmpty
+
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text(monthStart, format: .dateTime.year().month(.wide).locale(Locale(identifier: "zh_CN")))
@@ -477,25 +624,19 @@ struct DockDatePicker: View {
             }
 
             HStack(spacing: 6) {
-                shortcut("明天", systemImage: "sunrise") {
-                    if let tomorrow = calendar.date(byAdding: .day, value: 1, to: today) {
+                shortcut("明天", systemImage: "sunrise", enabled: tomorrowEnabled) {
+                    if let tomorrow {
                         selectedDays.insert(tomorrow)
                         displayedMonth = tomorrow
                     }
                 }
-                shortcut("本周", systemImage: "calendar") { addPeriod(.weekOfYear) }
-                shortcut("本月", systemImage: "calendar.circle") { addPeriod(.month) }
+                shortcut("本周", systemImage: "calendar", enabled: weekEnabled) { addPeriod(.weekOfYear) }
+                shortcut("本月", systemImage: "calendar.circle", enabled: monthEnabled) { addPeriod(.month) }
             }
 
             monthGrid
 
-            Label {
-                Text("已有待办")
-                    .foregroundStyle(.secondary)
-            } icon: {
-                Circle().fill(.red).frame(width: 5, height: 5)
-            }
-            .font(.caption2)
+            CalendarDayLegend(style: dayStyle)
 
             Rectangle().fill(palette.text.swatch.opacity(0.1)).frame(height: 1)
                 .accessibilityHidden(true)
@@ -547,42 +688,38 @@ struct DockDatePicker: View {
 
     private func dayButton(_ day: Date) -> some View {
         let isToday = day == today
-        let checked = isToday || selectedDays.contains(day)
-        let hasTasks = taskDays.contains(day)
+        let isAlreadySelected = selectedDays.contains(day)
+        let checked = isToday || isAlreadySelected
+        let hasPending = daySummary.hasPending(day)
+        let hasCompleted = daySummary.hasCompleted(day)
+        let hasAny = hasPending || hasCompleted
         let selection = isToday ? "始终显示" : checked ? "已勾选" : "未勾选"
+        let status: String = if hasPending && hasCompleted {
+            "有未完成和已完成待办"
+        } else if hasPending {
+            "有未完成待办"
+        } else if hasCompleted {
+            "仅有已完成待办"
+        } else {
+            "无待办（不可选）"
+        }
         return Button {
             if checked { selectedDays.remove(day) } else { selectedDays.insert(day) }
         } label: {
-            Text(calendar.component(.day, from: day), format: .number)
-                .font(.system(size: 12, weight: checked ? .semibold : .regular).monospacedDigit())
-                .foregroundStyle(checked ? tint : palette.text.swatch)
-                .frame(maxWidth: .infinity)
-                .frame(height: 31)
-                .background(checked ? tint.opacity(0.15) : Color.primary.opacity(0.035), in: .rect(cornerRadius: 7))
-                .overlay(alignment: .topTrailing) {
-                    if checked {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 6, weight: .bold))
-                            .foregroundStyle(tint)
-                            .padding(3)
-                            .accessibilityHidden(true)
-                    }
-                }
-                .overlay(alignment: .bottom) {
-                    if hasTasks {
-                        Circle().fill(.red)
-                            .frame(width: 5, height: 5)
-                            .padding(.bottom, 3)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                    }
-                }
-                .contentShape(.rect)
+            CalendarDayCellLabel(
+                dayNumber: calendar.component(.day, from: day),
+                isToday: isToday,
+                isSelected: checked,
+                hasPending: hasPending,
+                hasCompleted: hasCompleted,
+                style: dayStyle,
+                palette: palette
+            )
         }
         .buttonStyle(.plain)
-        .disabled(isToday)
+        .disabled(isToday || (!hasAny && !isAlreadySelected))
         .accessibilityLabel(Text(day, format: .dateTime.year().month().day().weekday()))
-        .accessibilityValue(hasTasks ? "\(selection)，已有待办" : selection)
+        .accessibilityValue("\(selection)，\(status)")
         .accessibilityAddTraits(checked ? .isSelected : [])
     }
 
@@ -600,31 +737,40 @@ struct DockDatePicker: View {
         .accessibilityLabel(label)
     }
 
-    private func shortcut(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+    private func shortcut(_ title: String, systemImage: String, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: systemImage)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(tint)
+                .foregroundStyle(enabled ? tint : palette.secondaryText.opacity(0.45))
                 .frame(maxWidth: .infinity)
                 .frame(height: 27)
-                .background(tint.opacity(0.1), in: .capsule)
+                .background(enabled ? tint.opacity(0.1) : Color.primary.opacity(0.03), in: .capsule)
                 .contentShape(.capsule)
         }
         .buttonStyle(.plain)
+        .disabled(!enabled)
     }
 
-    private func addPeriod(_ component: Calendar.Component) {
-        guard let period = calendar.dateInterval(of: component, for: now) else { return }
-        var days = selectedDays
+    private func upcomingDaysWithTasks(in component: Calendar.Component) -> [Date] {
+        guard let period = calendar.dateInterval(of: component, for: now) else { return [] }
+        var result: [Date] = []
         var day = calendar.startOfDay(for: period.start)
         while day < period.end {
-            if day != today { days.insert(day) }
+            if day > today && daySummary.hasAny(day) {
+                result.append(day)
+            }
             guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
             let nextDay = calendar.startOfDay(for: next)
             guard nextDay > day else { break }
             day = nextDay
         }
-        selectedDays = days
+        return result
+    }
+
+    private func addPeriod(_ component: Calendar.Component) {
+        let toAdd = upcomingDaysWithTasks(in: component)
+        guard !toAdd.isEmpty else { return }
+        selectedDays.formUnion(toAdd)
         displayedMonth = now
     }
 }

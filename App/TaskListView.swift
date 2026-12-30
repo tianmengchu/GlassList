@@ -700,12 +700,12 @@ struct TaskListView: View {
         }
         .buttonStyle(.plain)
         .popover(isPresented: $showingDatePicker) {
-            let taskDays = Set(model.tasks.lazy.filter { !$0.isDone }.compactMap(\.scheduledDate)
-                .map { calendar.startOfDay(for: $0) })
+            let daySummary = CalendarDaySummary(tasks: model.tasks, calendar: calendar)
             MainDatePicker(
                 now: now,
                 palette: palette,
-                taskDays: taskDays,
+                daySummary: daySummary,
+                dayStyle: detailSettings.calendarDayStyle,
                 selectedDay: $lookingAtDate,
                 select: { day in
                     lookingAtDate = day
@@ -867,12 +867,12 @@ private struct TaskRowCard: View {
                     HStack(alignment: .top, spacing: 7) {
                         if let time = task.reminderAt {
                             DetailTag(symbol: "clock", tint: detailColors.time.swatch) {
-                                Text(time, format: .dateTime.year().month(.defaultDigits).day().hour().minute())
+                                Text(TaskDateText.reminder(time))
                             }
                             .layoutPriority(1)
                         } else if let day = task.scheduledDay {
                             DetailTag(symbol: "calendar", tint: detailColors.time.swatch) {
-                                Text(day, format: .dateTime.year().month(.defaultDigits).day())
+                                Text(TaskDateText.day(day))
                             }
                             .layoutPriority(1)
                         }
@@ -978,7 +978,8 @@ private struct TaskRowCard: View {
 private struct MainDatePicker: View {
     let now: Date
     let palette: AppPalette
-    let taskDays: Set<Date>
+    let daySummary: CalendarDaySummary
+    let dayStyle: CalendarDayStyle
     @Binding var selectedDay: Date
     let select: (Date) -> Void
     let finish: () -> Void
@@ -992,6 +993,11 @@ private struct MainDatePicker: View {
     private var monthStart: Date { calendar.dateInterval(of: .month, for: displayedMonth ?? activeDay)?.start ?? today }
 
     var body: some View {
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: today)
+        let nextWeek = calendar.date(byAdding: .day, value: 7, to: today)
+        let tomorrowEnabled = tomorrow.map(daySummary.hasAny) ?? false
+        let nextWeekEnabled = nextWeek.map(daySummary.hasAny) ?? false
+
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text(monthStart, format: .dateTime.year().month(.wide).locale(Locale(identifier: "zh_CN")))
@@ -1003,16 +1009,16 @@ private struct MainDatePicker: View {
             }
 
             HStack(spacing: 6) {
-                shortcut("今天", systemImage: "sun.max") {
+                shortcut("今天", systemImage: "sun.max", enabled: true) {
                     choose(today)
                 }
-                shortcut("明天", systemImage: "sunrise") {
-                    if let tomorrow = calendar.date(byAdding: .day, value: 1, to: today) {
+                shortcut("明天", systemImage: "sunrise", enabled: tomorrowEnabled) {
+                    if let tomorrow {
                         choose(tomorrow)
                     }
                 }
-                shortcut("下周", systemImage: "calendar") {
-                    if let nextWeek = calendar.date(byAdding: .day, value: 7, to: today) {
+                shortcut("下周", systemImage: "calendar", enabled: nextWeekEnabled) {
+                    if let nextWeek {
                         choose(nextWeek)
                     }
                 }
@@ -1020,13 +1026,7 @@ private struct MainDatePicker: View {
 
             monthGrid
 
-            Label {
-                Text("已有待办")
-                    .foregroundStyle(.secondary)
-            } icon: {
-                Circle().fill(.red).frame(width: 5, height: 5)
-            }
-            .font(.caption2)
+            CalendarDayLegend(style: dayStyle)
 
             Rectangle().fill(palette.text.swatch.opacity(0.1)).frame(height: 1)
                 .accessibilityHidden(true)
@@ -1083,46 +1083,35 @@ private struct MainDatePicker: View {
     private func dayButton(_ day: Date) -> some View {
         let isToday = day == today
         let selected = day == activeDay
-        let hasTasks = taskDays.contains(day)
+        let hasPending = daySummary.hasPending(day)
+        let hasCompleted = daySummary.hasCompleted(day)
+        let hasAny = hasPending || hasCompleted
+        let status: String = if hasPending && hasCompleted {
+            "有未完成和已完成待办"
+        } else if hasPending {
+            "有未完成待办"
+        } else if hasCompleted {
+            "仅有已完成待办"
+        } else {
+            "无待办（不可选）"
+        }
         return Button {
             choose(day)
         } label: {
-            Text(calendar.component(.day, from: day), format: .number)
-                .font(.system(size: 12, weight: selected || isToday ? .semibold : .regular).monospacedDigit())
-                .foregroundStyle(selected ? tint : palette.text.swatch)
-                .frame(maxWidth: .infinity)
-                .frame(height: 31)
-                .background(selected ? tint.opacity(0.15) : Color.primary.opacity(0.035), in: .rect(cornerRadius: 7))
-                .overlay {
-                    if isToday && !selected {
-                        RoundedRectangle(cornerRadius: 7)
-                            .strokeBorder(tint.opacity(0.5))
-                            .allowsHitTesting(false)
-                    }
-                }
-                .overlay(alignment: .topTrailing) {
-                    if selected {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 6, weight: .bold))
-                            .foregroundStyle(tint)
-                            .padding(3)
-                            .accessibilityHidden(true)
-                    }
-                }
-                .overlay(alignment: .bottom) {
-                    if hasTasks {
-                        Circle().fill(.red)
-                            .frame(width: 5, height: 5)
-                            .padding(.bottom, 3)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                    }
-                }
-                .contentShape(.rect)
+            CalendarDayCellLabel(
+                dayNumber: calendar.component(.day, from: day),
+                isToday: isToday,
+                isSelected: selected,
+                hasPending: hasPending,
+                hasCompleted: hasCompleted,
+                style: dayStyle,
+                palette: palette
+            )
         }
         .buttonStyle(.plain)
+        .disabled(!hasAny)
         .accessibilityLabel(Text(day, format: .dateTime.year().month().day().weekday()))
-        .accessibilityValue(hasTasks ? "已有待办" : "")
+        .accessibilityValue(status)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -1140,16 +1129,17 @@ private struct MainDatePicker: View {
         .accessibilityLabel(label)
     }
 
-    private func shortcut(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+    private func shortcut(_ title: String, systemImage: String, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: systemImage)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(tint)
+                .foregroundStyle(enabled ? tint : palette.secondaryText.opacity(0.45))
                 .frame(maxWidth: .infinity)
                 .frame(height: 27)
-                .background(tint.opacity(0.1), in: .capsule)
+                .background(enabled ? tint.opacity(0.1) : Color.primary.opacity(0.03), in: .capsule)
                 .contentShape(.capsule)
         }
         .buttonStyle(.plain)
+        .disabled(!enabled)
     }
 }
